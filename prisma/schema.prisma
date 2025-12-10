@@ -1,0 +1,187 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Tenant {
+  id            String   @id @default(cuid())
+  name          String
+  email         String   @unique
+  domain        String?  @unique
+  stripeCustomerId String? @unique
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relationships
+  users         User[]
+  subscription  Subscription?
+  tokenBalance  TokenBalance?
+  usageRecords  UsageRecord[]
+  invoices      Invoice[]
+
+  @@map("tenants")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  password  String   // Hashed password
+  role      UserRole @default(USER)
+  tenantId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  usageRecords UsageRecord[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+  OWNER
+}
+
+model Subscription {
+  id                String             @id @default(cuid())
+  tenantId          String             @unique
+  stripeSubscriptionId String?         @unique
+  stripePriceId     String
+  planTier          PlanTier
+  status            SubscriptionStatus
+  currentPeriodStart DateTime
+  currentPeriodEnd  DateTime
+  cancelAtPeriodEnd Boolean            @default(false)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  // Relationships
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+enum PlanTier {
+  STARTER
+  GROWTH
+  SCALE
+}
+
+enum SubscriptionStatus {
+  INCOMPLETE
+  INCOMPLETE_EXPIRED
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+  PAUSED
+}
+
+model TokenBalance {
+  id            String   @id @default(cuid())
+  tenantId      String   @unique
+  currentBalance Int     @default(0)
+  totalAllocated Int     @default(0)
+  lastResetAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relationships
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  transactions  TokenTransaction[]
+
+  @@map("token_balances")
+}
+
+model TokenTransaction {
+  id            String             @id @default(cuid())
+  tenantId      String
+  tokenBalanceId String
+  type          TransactionType
+  amount        Int
+  description   String
+  referenceId   String?            // For linking to usage records or subscription events
+  createdAt     DateTime           @default(now())
+
+  // Relationships
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tokenBalance  TokenBalance       @relation(fields: [tokenBalanceId], references: [id], onDelete: Cascade)
+
+  @@map("token_transactions")
+}
+
+enum TransactionType {
+  ALLOCATION     // Tokens added (monthly allocation, top-ups)
+  USAGE         // Tokens deducted (API calls, minutes)
+  ADJUSTMENT    // Manual adjustments
+  REFUND        // Tokens refunded
+  EXPIRY        // Tokens expired
+}
+
+model UsageRecord {
+  id          String     @id @default(cuid())
+  tenantId    String
+  userId      String?
+  type        UsageType
+  amount      Int        // Amount of tokens consumed
+  metadata    Json?      // Additional context (API endpoint, duration, etc.)
+  createdAt   DateTime   @default(now())
+
+  // Relationships
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user        User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("usage_records")
+}
+
+enum UsageType {
+  API_CALL
+  MINUTE_USAGE
+  STORAGE
+  OTHER
+}
+
+model Invoice {
+  id              String        @id @default(cuid())
+  tenantId        String
+  stripeInvoiceId String        @unique
+  status          InvoiceStatus
+  amount          Int           // Amount in cents
+  currency        String        @default("usd")
+  dueDate         DateTime?
+  paidAt          DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  // Relationships
+  tenant          Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("invoices")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+}
+
+model WebhookEvent {
+  id            String   @id @default(cuid())
+  stripeEventId String   @unique
+  type          String
+  processed     Boolean  @default(false)
+  data          Json
+  createdAt     DateTime @default(now())
+
+  @@map("webhook_events")
+}
